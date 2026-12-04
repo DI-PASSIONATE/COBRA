@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optuna failed if a netlist variable was linked to a model input, or the other way round.
 - A simulator that cannot be run (missing library, missing behind a wrapper script or `mpirun`) stops
   the run instead of failing every trial.
+- `Lp`, `Rp`, `Qp` and `SRF` goals crashed on 1-port components. `SRF` is now interpolated between
+  sweep points and no longer reads 0 for sweeps from DC.
+- Xyce passivity refit: each step lowers the model order by 2 (it could rise before), and if no
+  refit is passive the unmodified auto-fit is used, not the one enforcement had broken.
+- A surrogate evaluated at a single frequency failed with an IndexError.
 
 ## 3.3.0 - 2026-11-24
 

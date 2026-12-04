@@ -259,8 +259,8 @@ class EMSurrogateStage(COBRABaseStage):
         for i in range(N):
             for j in range(N):
                 name = f"S{i + 1}{j + 1}" if f"S{i + 1}{j + 1}_real" in s_param_dict else f"S{j + 1}{i + 1}"
-                real = np.array(s_param_dict[f"{name}_real"]).squeeze()
-                imag = np.array(s_param_dict[f"{name}_imag"]).squeeze()
+                real = np.asarray(s_param_dict[f"{name}_real"]).reshape(-1)
+                imag = np.asarray(s_param_dict[f"{name}_imag"]).reshape(-1)
 
                 if real.shape[0] != num_freq or imag.shape[0] != num_freq:
                     raise ValueError(

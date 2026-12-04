@@ -299,6 +299,10 @@ or spectral line) or a band (`"125-135GHz"`, every point or line inside counts);
 | `isolation_db` | `Isolation_dB[<node>]` | `node`; `frequency_range`, naming the wanted line |
 | `expression` | a name of your choice, e.g. `Compression_dB` | `expression`, a formula; `terms`, its variables and the goal parameters they stand for |
 
+`Lp`, `Rp`, `Qp` and `SRF` read Z11 (of the first port pair from four ports up), so
+they also work on a 1-port; `SRF` is where Im(Z11) first turns from inductive to
+capacitive, interpolated between sweep points.
+
 `NF` is the small-signal noise figure referred to the input port at 290 K. Both
 simulators run it; the mixer goals `NF_SSB` and `NF_DSB` need `VacaskSimulator`
 (see [VACASK Simulator](../advanced/vacask.md#noise-figure)). With Xyce, COBRA adds

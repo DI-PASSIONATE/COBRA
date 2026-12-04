@@ -1,5 +1,6 @@
 import contextlib
 import contextvars
+import copy
 import logging
 import os
 import re
@@ -51,12 +52,18 @@ def _pole_count(vf: VectorFitting) -> int:
     return 0 if vf.poles is None else len(vf.poles)
 
 
+def _model_order(vf: VectorFitting) -> int:
+    """Model order of *vf*, real poles plus twice the complex pole pairs; 0 before a fit."""
+    return 0 if vf.poles is None else int(VectorFitting.get_model_order(vf.poles))
+
+
 def _enforce_passivity(vf: VectorFitting, nw: skrf.Network) -> VectorFitting:
     """Apply the iterative passivity enforcement strategy.
 
     1. Cheap initial enforcement attempt.
     2. Full-budget enforcement if still not passive.
-    3. Iteratively reduce pole count by 2 and refit until passive.
+    3. Iteratively reduce the model order (real poles plus twice the complex pole pairs)
+       by 2 and refit until passive.
 
     Returns the (possibly re-fitted) VectorFitting object.
     """
@@ -70,6 +77,7 @@ def _enforce_passivity(vf: VectorFitting, nw: skrf.Network) -> VectorFitting:
 
     if vf.is_passive():
         return vf
+    auto_fit = copy.deepcopy(vf)
 
     # Step 1 – cheap init attempt
     recommended = _try_enforce(vf, n_samples=_calc_n_samples(n_poles, init=True))
@@ -92,13 +100,16 @@ def _enforce_passivity(vf: VectorFitting, nw: skrf.Network) -> VectorFitting:
 
     if not vf.is_passive():
         # Step 3 – reduce poles iteratively
-        logger.debug("Vector fit: reducing poles iteratively (start=%d, step=-2)", n_poles)
-        n_poles_iter = n_poles - 2
+        order = _model_order(vf)
+        logger.debug("Vector fit: reducing model order iteratively (start=%d, step=-2)", order)
+        order_iter = order - 2
         found = False
 
-        while n_poles_iter >= 2:
+        while order_iter >= 2:
             vf_iter = VectorFitting(nw)
-            vf_iter.vector_fit(n_poles_real=n_poles_iter // 2, n_poles_cmplx=n_poles_iter // 2)
+            n_cmplx = order_iter // 2
+            vf_iter.vector_fit(n_poles_real=order_iter - 2 * n_cmplx, n_poles_cmplx=n_cmplx)
+            n_poles_iter = _pole_count(vf_iter)
 
             recommended = _try_enforce(vf_iter, n_samples=_calc_n_samples(n_poles_iter, init=True))
             if not vf_iter.is_passive():
@@ -109,7 +120,7 @@ def _enforce_passivity(vf: VectorFitting, nw: skrf.Network) -> VectorFitting:
             rms = vf_iter.get_rms_error()
             passive_now = vf_iter.is_passive()
             logger.debug(
-                "Vector fit: poles=%d, RMS=%.4e, passive=%s", n_poles_iter, rms, passive_now
+                "Vector fit: order=%d, RMS=%.4e, passive=%s", order_iter, rms, passive_now
             )
 
             if passive_now:
@@ -117,12 +128,13 @@ def _enforce_passivity(vf: VectorFitting, nw: skrf.Network) -> VectorFitting:
                 found = True
                 break
 
-            n_poles_iter -= 2
+            order_iter -= 2
 
         if not found:
             logger.warning(
                 "Vector fit could not achieve passivity; using the best auto-fit result"
             )
+            vf = auto_fit
 
     logger.info(
         "Vector fit: passive=%s, poles=%d, RMS=%.4e",
