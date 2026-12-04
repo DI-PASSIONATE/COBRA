@@ -36,8 +36,8 @@ def _network(
     return sim_result.network[frequency_range] if frequency_range else sim_result.network
 
 
-def _mm_z(sim_result: SimulationResult, frequency_range: str | None = None):
-    """Return (mm_ntwk, z11, z22, z21, omega) after mixed-mode conversion if ≥ 4 ports.
+def _mixed_mode(sim_result: SimulationResult, frequency_range: str | None = None) -> rf.Network:
+    """Return the network after mixed-mode conversion if ≥ 4 ports.
 
     The number of differential pairs follows the netlist's port count, so an N-port
     network is converted as ``N // 2`` pairs (any leftover odd port stays single-ended).
@@ -45,7 +45,39 @@ def _mm_z(sim_result: SimulationResult, frequency_range: str | None = None):
     mm = _network(sim_result, frequency_range).copy()
     if mm.nports >= 4:
         mm.se2gmm(p=mm.nports // 2)
+    return mm
+
+
+def _mm_z(sim_result: SimulationResult, frequency_range: str | None = None):
+    """Return (mm_ntwk, z11, z22, z21, omega) after mixed-mode conversion if ≥ 4 ports."""
+    mm = _mixed_mode(sim_result, frequency_range)
     return mm, mm.z[:, 0, 0], mm.z[:, 1, 1], mm.z[:, 1, 0], 2 * np.pi * mm.f
+
+
+def _primary_z(
+    sim_result: SimulationResult, frequency_range: str | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return (z11, omega) of the primary: port 1, or the first differential pair if ≥ 4 ports."""
+    mm = _mixed_mode(sim_result, frequency_range)
+    return mm.z[:, 0, 0], 2 * np.pi * mm.f
+
+
+def _first_inductive_to_capacitive(freq_ghz: np.ndarray, reactance: np.ndarray) -> float:
+    """Where *reactance* first falls from positive to negative, interpolated linearly; NaN if never.
+
+    The DC point is skipped, and so are sign flips before the reactance has risen above
+    1% of its peak magnitude, where a simulated winding's reactance is noise around zero.
+    """
+    risen = np.fmax.accumulate(reactance) > 0.01 * np.max(np.abs(reactance), initial=0.0)
+    cross = np.flatnonzero(
+        (freq_ghz[:-1] > 0) & (reactance[:-1] > 0) & (reactance[1:] <= 0) & risen[:-1]
+    )
+    if cross.size == 0:
+        return float("nan")
+    i = cross[0]
+    f0, f1 = freq_ghz[i], freq_ghz[i + 1]
+    x0, x1 = reactance[i], reactance[i + 1]
+    return float(f0 - x0 * (f1 - f0) / (x1 - x0))
 
 
 # ---------------------------------------------------------------------------
@@ -54,7 +86,7 @@ def _mm_z(sim_result: SimulationResult, frequency_range: str | None = None):
 
 
 def _lp(sim_result: SimulationResult, frequency_range: str | None = None):
-    _, z11, *_, omega = _mm_z(sim_result, frequency_range)
+    z11, omega = _primary_z(sim_result, frequency_range)
     return np.imag(z11) / omega * 1e9
 
 
@@ -64,7 +96,7 @@ def _ls(sim_result: SimulationResult, frequency_range: str | None = None):
 
 
 def _rp(sim_result: SimulationResult, frequency_range: str | None = None):
-    _, z11, *_ = _mm_z(sim_result, frequency_range)
+    z11, _ = _primary_z(sim_result, frequency_range)
     return np.real(z11)
 
 
@@ -74,7 +106,7 @@ def _rs(sim_result: SimulationResult, frequency_range: str | None = None):
 
 
 def _qp(sim_result: SimulationResult, frequency_range: str | None = None):
-    _, z11, *_ = _mm_z(sim_result, frequency_range)
+    z11, _ = _primary_z(sim_result, frequency_range)
     return np.imag(z11) / np.real(z11)
 
 
@@ -88,14 +120,9 @@ def _k(sim_result: SimulationResult, frequency_range: str | None = None):
     return np.abs(np.imag(z21)) / np.sqrt(np.abs(np.imag(z11) * np.imag(z22)))
 
 
-def _srf(sim_result: SimulationResult, frequency_range: str | None = None):
-    ntwk = _network(sim_result, frequency_range)
-    if ntwk.nports < 2:
-        raise ValueError("SRF calculation requires a 2-port network in the simulation result.")
-    _, z11, *_ = _mm_z(sim_result, frequency_range)
-    freq_ghz = ntwk.f / 1e9
-    srf_idx = np.where(np.diff(np.sign(np.imag(z11))))[0]
-    return freq_ghz[srf_idx[0]] if len(srf_idx) > 0 else np.nan
+def _srf(sim_result: SimulationResult, frequency_range: str | None = None) -> float:
+    z11, omega = _primary_z(sim_result, frequency_range)
+    return _first_inductive_to_capacitive(omega / (2 * np.pi * 1e9), np.imag(z11))
 
 # ---------------------------------------------------------------------------
 # Large-signal spectrum parameters (HB or transient)
@@ -570,7 +597,8 @@ _ALL_PARAMETERS: list[DesignParameter] = [
         SimulationType.AC,
         _srf,
         calculate_array_penalty,
-        "Self-resonance frequency in GHz.",
+        "Self-resonance frequency in GHz, where Im(Z₁₁) first turns from inductive to "
+        "capacitive.",
         min_ports=1
     ),
     DesignParameter(

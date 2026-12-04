@@ -56,6 +56,17 @@ def test_network_matches_outputs(n_ports: int, upper_triangle_only: bool) -> Non
     assert len(merged) == n_ports**2
 
 
+def test_a_single_frequency_is_decoded() -> None:
+    s = _reciprocal_s_matrix(2)[:1]
+
+    _, ntwk, _ = EMSurrogateStage([]).s_param_dict_to_network(
+        _outputs(s, upper_triangle_only=True), FREQUENCIES[:1]
+    )
+
+    np.testing.assert_allclose(ntwk.s, s, rtol=1e-6)
+    np.testing.assert_allclose(ntwk.f, FREQUENCIES[:1])
+
+
 def test_output_count_does_not_decide_port_count() -> None:
     """A full 6-port and an 8-port triangle both have 72 outputs."""
     full_six = _outputs(_reciprocal_s_matrix(6), upper_triangle_only=False)
